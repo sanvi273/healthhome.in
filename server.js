@@ -10,6 +10,7 @@ require("dotenv").config();
 // ============================================================
 
 const authRoutes = require("./routes/authRoutes");
+const accountRoutes = require("./routes/accountRoutes");
 const doctorRoutes = require("./routes/doctorRoutes");
 const labRoutes = require("./routes/labRoutes");
 const pharmacyRoutes = require("./routes/pharmacyRoutes");
@@ -150,6 +151,15 @@ app.use(
 app.use(
   "/api/profile",
   profileRoutes
+);
+
+// ============================================================
+// ACCOUNT ROUTES
+// ============================================================
+
+app.use(
+  "/api/account",
+  accountRoutes
 );
 
 // ============================================================
