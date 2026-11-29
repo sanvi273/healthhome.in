@@ -218,7 +218,14 @@ const getDoctors = async (req, res) => {
         { userId: { $in: approvedUserIds } },
         { phone: { $in: approvedPhones } },
       ],
-    }).sort({ createdAt: -1 });
+    })
+      .select(
+        "_id userId phone name specialization experience hospital address " +
+          "about fees videoConsultationFee hospitalVisitFee profileImageUrl " +
+          "emergencyNumber profileImagePublicId"
+      )
+      .sort({ createdAt: -1 })
+      .lean();
 
     const usersById = new Map(
       approvedUsers.map((user) => [String(user._id), user]),
@@ -227,7 +234,7 @@ const getDoctors = async (req, res) => {
       approvedUsers.filter((user) => user.phone).map((user) => [user.phone, user]),
     );
     const doctorsWithImages = doctors.map((doctor) => {
-      const serialized = doctor.toObject();
+      const serialized = { ...doctor };
       serialized.emergencyNumber = doctor.emergencyNumber || doctor.phone || "";
       const owner =
         usersById.get(String(doctor.userId || "")) ||
