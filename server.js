@@ -32,6 +32,7 @@ const reconsultationRoutes = require("./routes/reconsultationRoutes");
 const termsRoutes = require("./routes/termsRoutes");
 const ratingRoutes = require("./routes/ratingRoutes");
 const VideoCallSession = require("./models/VideoCallSession");
+const { cachePublicList, clearOnWrite } = require("./middleware/publicListCache");
 
 // ============================================================
 // APP
@@ -78,6 +79,25 @@ app.use(
   express.urlencoded({
     extended: true,
   })
+);
+
+// ============================================================
+// PUBLIC LIST CACHE
+// ============================================================
+// Doctor/lab/pharmacy/medicine/test lists are the same for everyone and
+// need several database round trips. Serve repeats from memory for up to
+// 30 seconds; any successful change through the API clears the cache.
+
+app.use("/api", clearOnWrite);
+app.use(
+  [
+    "/api/doctors/all",
+    "/api/labs/all",
+    "/api/labs/tests/all",
+    "/api/pharmacies/all",
+    "/api/medicines/all",
+  ],
+  cachePublicList
 );
 
 // ============================================================
