@@ -79,14 +79,43 @@ async function recordFailure(key) {
   );
 }
 
-async function findAdminAccount(admin) {
+const ADMIN_FIELDS =
+  "name email role phone profileImage accountStatus verificationStatus verificationId addresses";
+
+function adminIdentities(admin) {
   const identities = [];
   const phones = phoneVariants(admin.phone);
   if (phones.length) identities.push({ phone: { $in: phones } });
   if (admin.email) identities.push({ email: admin.email });
-  return User.findOne({ role: "admin", $or: identities }).select(
-    "name email role phone profileImage accountStatus verificationStatus verificationId addresses",
-  );
+  return identities;
+}
+
+// The .env credentials are the source of truth, so the admin account is
+// created on the first successful sign-in instead of needing createAdmin.js.
+// A phone/email already used by a patient or professional is never promoted.
+async function ensureAdminAccount(admin) {
+  const identities = adminIdentities(admin);
+  const existing = await User.findOne({ role: "admin", $or: identities }).select(ADMIN_FIELDS);
+  if (existing) return { user: existing };
+
+  const conflict = await User.findOne({ $or: identities }).select("_id role").lean();
+  if (conflict) return { conflict: true };
+
+  const phone = localPhone(admin.phone);
+  try {
+    const created = await User.create({
+      name: "HealthHome Admin",
+      email: admin.email || `admin-${phone}@admin.healthhome.invalid`,
+      phone,
+      role: "admin",
+      accountStatus: "ACTIVE",
+      verificationStatus: "NOT_REQUIRED",
+    });
+    return { user: created };
+  } catch (error) {
+    if (error.code === 11000) return { conflict: true };
+    throw error;
+  }
 }
 
 const adminLogin = async (req, res) => {
@@ -135,13 +164,13 @@ const adminLogin = async (req, res) => {
       });
     }
 
-    const user = await findAdminAccount(admin);
-    if (!user) {
-      console.error("ADMIN LOGIN: no admin account matches ADMIN_PHONE/ADMIN_EMAIL. Run createAdmin.js.");
-      return res.status(503).json({
+    const { user, conflict } = await ensureAdminAccount(admin);
+    if (conflict || !user) {
+      console.error("ADMIN LOGIN: ADMIN_PHONE/ADMIN_EMAIL already belongs to a non-admin account.");
+      return res.status(409).json({
         success: false,
-        code: "ADMIN_ACCOUNT_MISSING",
-        message: "The admin account is not set up on the server yet.",
+        code: "ADMIN_IDENTITY_IN_USE",
+        message: "The admin phone/email in the server settings is already used by a patient or professional account. Set a different ADMIN_PHONE and ADMIN_EMAIL on the server.",
       });
     }
 

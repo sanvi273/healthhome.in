@@ -49,8 +49,14 @@ test.beforeEach(() => {
   failures = new Map();
   accountInDb = { ...adminAccount };
   stub(User, "findOne", (query) => {
-    lastQuery = query;
-    return { select: () => Promise.resolve(query.role === "admin" ? accountInDb : null) };
+    if (query.role) lastQuery = query;
+    const found = query.role === "admin" ? accountInDb : null;
+    return {
+      select: () => ({
+        lean: () => Promise.resolve(found),
+        then: (resolve, reject) => Promise.resolve(found).then(resolve, reject),
+      }),
+    };
   });
   stub(AuthRateLimit, "findById", (id) => ({
     select() { return this; },
@@ -163,11 +169,37 @@ test("no admin login at all when .env credentials are not set", async () => {
   assert.equal(res.body.code, "ADMIN_LOGIN_NOT_CONFIGURED");
 });
 
-test("clear error when the admin account was never created", async () => {
+test("first sign-in with the .env credentials creates the admin account", async () => {
   accountInDb = null;
-  const res = await call(adminLogin, { identifier: "admin@example.com", password: ENV.ADMIN_PASSWORD });
-  assert.equal(res.statusCode, 503);
-  assert.equal(res.body.code, "ADMIN_ACCOUNT_MISSING");
+  let created;
+  stub(User, "create", async (doc) => {
+    created = doc;
+    return { _id: "64b0000000000000000000bb", addresses: [], profileImage: "", verificationId: "", ...doc };
+  });
+  const res = await call(adminLogin, { identifier: "9876543210", password: ENV.ADMIN_PASSWORD });
+  assert.equal(res.statusCode, 200);
+  assert.equal(created.role, "admin");
+  assert.equal(created.phone, "9876543210");
+  assert.equal(created.email, "admin@example.com");
+  assert.equal(created.password, undefined, "no password is stored; .env is the source of truth");
+  assert.equal(jwt.verify(res.body.token, process.env.JWT_SECRET).id, "64b0000000000000000000bb");
+});
+
+test("never promotes an existing patient/professional that uses the admin phone or email", async () => {
+  accountInDb = null;
+  stub(User, "findOne", (query) => ({
+    select: () => {
+      const found = query.role ? null : { _id: "64b0000000000000000000cc", role: "patient" };
+      return {
+        lean: () => Promise.resolve(found),
+        then: (resolve, reject) => Promise.resolve(found).then(resolve, reject),
+      };
+    },
+  }));
+  stub(User, "create", async () => { throw new Error("must not create a duplicate account"); });
+  const res = await call(adminLogin, { identifier: "9876543210", password: ENV.ADMIN_PASSWORD });
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.code, "ADMIN_IDENTITY_IN_USE");
   assert.equal(res.body.token, undefined);
 });
 
