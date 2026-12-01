@@ -4,6 +4,12 @@ const express = require("express");
 const authMiddleware = require("../middleware/authMiddleware");
 const verificationMiddleware = require("../middleware/verificationMiddleware");
 const {
+  requireSelfPhoneParam,
+  requirePrescriptionSaveDoctor,
+  requirePrescriptionReader,
+  requirePrescriptionDoctor,
+} = require("../middleware/accessControl");
+const {
   listDoctorPrescriptionTemplates,
   createDoctorPrescriptionTemplate,
   updateDoctorPrescriptionTemplate,
@@ -59,20 +65,30 @@ router.delete(
   deleteDoctorPrescriptionTemplate,
 );
 
-router.post("/save", savePrescription);
+router.post("/save",
+  authMiddleware,
+  approvedDoctor,
+  requirePrescriptionSaveDoctor, savePrescription);
 
 router.get(
   "/patient/:patientId",
+  authMiddleware,
+  requireSelfPhoneParam("patientId"),
   getPatientPrescriptions
 );
 
 router.get(
   "/pdf/:id",
+  authMiddleware,
+  requirePrescriptionReader("id"),
   downloadPrescription
 );
 
 router.put(
   "/send/:id",
+  authMiddleware,
+  approvedDoctor,
+  requirePrescriptionDoctor("id"),
   sendPrescription
 );
 

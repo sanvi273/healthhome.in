@@ -409,20 +409,7 @@ const savePrescription = async (
       "SAVE PRESCRIPTION REQUEST"
     );
 
-    console.log(
-      "BODY:",
-      req.body
-    );
-
-    console.log(
-      "LAB TESTS RAW:",
-      req.body.labTests
-    );
-
-    console.log(
-      "LAB TESTS TYPE:",
-      typeof req.body.labTests
-    );
+    // Do not log the request body: it contains patient health data.
 
     console.log(
       "================================"

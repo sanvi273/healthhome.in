@@ -54,6 +54,8 @@ async function createAdmin() {
 
       existing.name = "HealthHome Admin";
       existing.password = hashedPassword;
+      // Sign out sessions created with the previous password.
+      existing.passwordChangedAt = new Date(Date.now() - 1000);
       existing.accountStatus = "ACTIVE";
       existing.verificationStatus = "NOT_REQUIRED";
 

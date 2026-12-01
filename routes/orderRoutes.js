@@ -1,6 +1,12 @@
 const express = require("express");
 const authMiddleware = require("../middleware/authMiddleware");
 const verificationMiddleware = require("../middleware/verificationMiddleware");
+const {
+  requireAdmin,
+  requireSelfPhoneParam,
+  requireOrderPatient,
+  requirePharmacyOrderOwner,
+} = require("../middleware/accessControl");
 const approvedPharmacy = verificationMiddleware(["pharmacy"]);
 
 const router = express.Router();
@@ -77,6 +83,8 @@ router.put(
 
 router.get(
   "/all",
+  authMiddleware,
+  requireAdmin,
   getAllOrders
 );
 
@@ -97,6 +105,8 @@ router.get(
 
 router.get(
   "/patient/:phone",
+  authMiddleware,
+  requireSelfPhoneParam("phone"),
   getPatientOrders
 );
 
@@ -145,6 +155,7 @@ router.put(
   "/status/:id",
   authMiddleware,
   approvedPharmacy,
+  requirePharmacyOrderOwner("id"),
   updateOrderStatus
 );
 
@@ -156,6 +167,7 @@ router.put(
   "/delivery-agent/:id",
   authMiddleware,
   approvedPharmacy,
+  requirePharmacyOrderOwner("id"),
   assignDeliveryAgent
 );
 
@@ -167,6 +179,7 @@ router.put(
   "/delivery-agent/remove/:id",
   authMiddleware,
   approvedPharmacy,
+  requirePharmacyOrderOwner("id"),
   removeDeliveryAgent
 );
 
@@ -190,6 +203,8 @@ router.put(
 
 router.get(
   "/delivery-otp/:id",
+  authMiddleware,
+  requireOrderPatient("id"),
   getDeliveryOtp
 );
 
@@ -226,6 +241,7 @@ router.put(
   "/delivery-otp/:id",
   authMiddleware,
   approvedPharmacy,
+  requirePharmacyOrderOwner("id"),
   verifyDeliveryOtp
 );
 
@@ -242,6 +258,7 @@ router.put(
   "/cod/collect/:id",
   authMiddleware,
   approvedPharmacy,
+  requirePharmacyOrderOwner("id"),
   collectCODPayment
 );
 

@@ -1,5 +1,12 @@
 const express = require("express");
 const authMiddleware = require("../middleware/authMiddleware");
+const {
+  requireAdmin,
+  requireSelfPhoneParam,
+  requireAppointmentParticipant,
+  requireAppointmentDoctor,
+  requireAppointmentPatient,
+} = require("../middleware/accessControl");
 
 const router =
   express.Router();
@@ -68,6 +75,8 @@ router.post(
 
 router.get(
   "/all",
+  authMiddleware,
+  requireAdmin,
 
   getAppointments
 );
@@ -127,6 +136,8 @@ router.get(
 
 router.get(
   "/ready/:patientPhone",
+  authMiddleware,
+  requireSelfPhoneParam("patientPhone"),
 
   checkReadyConsultation
 );
@@ -157,6 +168,8 @@ router.post(
 
 router.put(
   "/payment/:id",
+  authMiddleware,
+  requireAdmin,
 
   updatePaymentStatus
 );
@@ -169,6 +182,8 @@ router.put(
 
 router.put(
   "/start-consultation/:id",
+  authMiddleware,
+  requireAppointmentDoctor("id"),
 
   startConsultation
 );
@@ -181,6 +196,8 @@ router.put(
 
 router.put(
   "/join/:id",
+  authMiddleware,
+  requireAppointmentParticipant("id"),
 
   joinConsultation
 );
@@ -204,6 +221,8 @@ router.put(
 
 router.put(
   "/:id/propose-reschedule",
+  authMiddleware,
+  requireAppointmentDoctor("id"),
   proposeReschedule
 );
 
@@ -214,6 +233,8 @@ router.put(
 
 router.put(
   "/:id/respond-reschedule",
+  authMiddleware,
+  requireAppointmentPatient("id"),
   respondToReschedule
 );
 // ============================================================
@@ -224,6 +245,8 @@ router.put(
 
 router.delete(
   "/:id",
+  authMiddleware,
+  requireAdmin,
 
   deleteAppointment
 );
@@ -238,6 +261,8 @@ router.delete(
 
 router.get(
   "/:id",
+  authMiddleware,
+  requireAppointmentParticipant("id"),
 
   getAppointmentById
 );

@@ -313,8 +313,16 @@ const loginUser = async (req, res) => {
         if (!["patient", "doctor", "laboratory", "pharmacy", "admin"].includes(normalizedRole)) {
             return res.status(400).json({ success: false, message: "Please select a valid account role." });
         }
+        if (normalizedRole === "admin") {
+            return res.status(403).json({
+                success: false,
+                code: "ADMIN_PASSWORD_LOGIN_REQUIRED",
+                message: "Admin accounts sign in with email or phone and password.",
+            });
+        }
 
         const matches = await User.find({
+            role: { $ne: "admin" },
             phone: firebaseAdminAuth.phoneLookupQuery(identity.normalizedPhone),
         }).limit(2);
 
@@ -471,17 +479,24 @@ const loginUser = async (req, res) => {
 
 const updateOneSignalId = async (req, res) => {
     try {
-        const {
-            phone,
-            oneSignalId,
-        } = req.body;
+        // Bind the push subscription to the authenticated account. The body
+        // phone number is ignored: trusting it let anyone overwrite another
+        // user's subscription and probe which phone numbers are registered.
+        const oneSignalId = typeof req.body?.oneSignalId === "string"
+            ? req.body.oneSignalId.trim()
+            : "";
 
-        const user = await User.findOneAndUpdate(
+        if (!oneSignalId || oneSignalId.length > 200) {
+            return res.status(400).json({
+                success: false,
+                message: "A valid OneSignal ID is required",
+            });
+        }
+
+        const user = await User.findByIdAndUpdate(
+            req.user.id,
             {
-                phone: String(phone).trim(),
-            },
-            {
-                oneSignalId: oneSignalId,
+                oneSignalId,
             },
             {
                 new: true,
@@ -501,11 +516,11 @@ const updateOneSignalId = async (req, res) => {
         });
 
     } catch (error) {
-        console.error("ONESIGNAL UPDATE ERROR:", error);
+        console.error("ONESIGNAL UPDATE ERROR:", error.message);
 
         return res.status(500).json({
             success: false,
-            message: error.message,
+            message: "Unable to update notification settings.",
         });
     }
 };

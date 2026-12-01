@@ -121,7 +121,11 @@ const getEligibleTransactions = async (user) => {
     ...appointments.map((item) => toItem("doctor", item, item.doctorId, item.doctorName, item.appointmentDate || item.createdAt)),
     ...labOrders.map((item) => toItem("laboratory", item, item.labId, item.labName, item.createdAt)),
     ...pharmacyOrders.map((item) => toItem("pharmacy", item, item.pharmacyId, item.pharmacyName, item.deliveredAt || item.createdAt)),
-  ].filter((item) => item.targetId);
+  ].filter((item) =>
+    // Older records can hold a provider name/phone instead of a profile ID.
+    // Such items can never be submitted, so do not offer them for review.
+    mongoose.Types.ObjectId.isValid(item.targetId) &&
+    mongoose.Types.ObjectId.isValid(item.transactionId));
 };
 
 const getEligibleReviews = async (req, res) => {
@@ -177,9 +181,17 @@ const createRating = async (req, res) => {
     const review = String(req.body.review || "").trim();
 
     if (!entityTypes[entityType] || !mongoose.Types.ObjectId.isValid(targetId) ||
-        !mongoose.Types.ObjectId.isValid(transactionId) || !Number.isInteger(rating) ||
-        rating < 1 || rating > 5 || review.length > 600) {
-      return res.status(400).json({ success: false, message: "Enter a valid 1 to 5 star rating and review." });
+        !mongoose.Types.ObjectId.isValid(transactionId)) {
+      return res.status(400).json({
+        success: false,
+        message: "This service can no longer be reviewed because its provider details are missing.",
+      });
+    }
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      return res.status(400).json({ success: false, message: "Choose a rating from 1 to 5 stars." });
+    }
+    if (review.length > 600) {
+      return res.status(400).json({ success: false, message: "Keep your review under 600 characters." });
     }
 
     const transaction = await findCompletedTransaction(user, entityType, targetId, transactionId);
@@ -206,7 +218,8 @@ const createRating = async (req, res) => {
     if (error.name === "CastError") {
       return res.status(400).json({ success: false, message: "Invalid service or provider ID." });
     }
-    return res.status(500).json({ success: false, message: error.message });
+    console.error("CREATE RATING ERROR:", error.message);
+    return res.status(500).json({ success: false, message: "Unable to save your review right now. Please try again." });
   }
 };
 

@@ -3,6 +3,25 @@ const SampleCollector = require("../models/sampleCollector");
 const Lab = require("../models/lab");
 const User = require("../models/user");
 const crypto = require("crypto");
+const { loadAuthUser, findOwnedLab, phoneKey } = require("../middleware/accessControl");
+
+// Lab bookings visible to the signed-in user: admins see all, a laboratory
+// sees its own bookings, and a patient sees bookings made with their account
+// or phone number. Returns null when the role may not list lab bookings.
+const labOrderScopeFor = async (user) => {
+  if (!user || user.accountStatus === "SUSPENDED") return null;
+  if (user.role === "admin") return {};
+  if (user.role === "laboratory") {
+    const lab = await findOwnedLab(user);
+    return lab ? { labId: String(lab._id) } : { _id: { $in: [] } };
+  }
+  if (user.role === "patient") {
+    const local = phoneKey(user.phone);
+    const phones = [...new Set([user.phone, local, `91${local}`, `+91${local}`].filter(Boolean))];
+    return { $or: [{ patientId: String(user._id) }, { patientPhone: { $in: phones } }] };
+  }
+  return null;
+};
 
 // ============================================================
 // ADD LAB ORDER
@@ -376,7 +395,14 @@ const collectLabCODPayment = async (req, res) => {
 
 const getLabOrders = async (req, res) => {
   try {
-    const orders = await LabOrder.find().sort({ createdAt: -1 });
+    const scope = await labOrderScopeFor(await loadAuthUser(req));
+    if (!scope) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to view lab bookings.",
+      });
+    }
+    const orders = await LabOrder.find(scope).sort({ createdAt: -1 });
 
     return res.status(200).json({
       success: true,
@@ -398,7 +424,20 @@ const getLabOrders = async (req, res) => {
 
 const getLabOrderById = async (req, res) => {
   try {
-    const order = await LabOrder.findById(req.params.id);
+    const scope = await labOrderScopeFor(await loadAuthUser(req));
+    if (!scope) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to view lab bookings.",
+      });
+    }
+    if (!/^[a-f\d]{24}$/i.test(String(req.params.id || ""))) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid lab booking ID.",
+      });
+    }
+    const order = await LabOrder.findOne({ $and: [{ _id: req.params.id }, scope] });
 
     if (!order) {
       return res.status(404).json({

@@ -2,6 +2,7 @@
 const express = require("express");
 const authMiddleware = require("../middleware/authMiddleware");
 const verificationMiddleware = require("../middleware/verificationMiddleware");
+const { requireLabOrderOwner } = require("../middleware/accessControl");
 const approvedLaboratory = verificationMiddleware(["laboratory"]);
 const router = express.Router();
 
@@ -55,7 +56,8 @@ router.post(
   collectLabCODPayment
 );
 
-router.get("/all", getLabOrders);
+router.get("/all",
+  authMiddleware, getLabOrders);
 
 // ==========================================================
 // COLLECTION OTP
@@ -70,6 +72,7 @@ router.post(
   "/generate-collection-otp/:id",
   authMiddleware,
   approvedLaboratory,
+  requireLabOrderOwner("id"),
   generateCollectionOtp
 );
 
@@ -77,6 +80,7 @@ router.post(
   "/verify-collection-otp/:id",
   authMiddleware,
   approvedLaboratory,
+  requireLabOrderOwner("id"),
   verifyCollectionOtp
 );
 
@@ -109,6 +113,7 @@ router.put(
   "/reschedule/:id/decision",
   authMiddleware,
   approvedLaboratory,
+  requireLabOrderOwner("id"),
   decideLabReschedule
 );
 
@@ -121,6 +126,7 @@ router.put(
   "/reschedule/:id/propose",
   authMiddleware,
   approvedLaboratory,
+  requireLabOrderOwner("id"),
   proposeLabReschedule
 );
 
@@ -142,16 +148,17 @@ router.put(
 // LABORATORY BOOKING WORKFLOW
 // ==========================================================
 
-router.put("/accept/:id", authMiddleware, approvedLaboratory, acceptLabOrder);
+router.put("/accept/:id", authMiddleware, approvedLaboratory, requireLabOrderOwner("id"), acceptLabOrder);
 
 // Legacy endpoint retained for compatibility.
 // The updated dashboard should use Reschedule instead.
-router.put("/reject/:id", authMiddleware, approvedLaboratory, rejectLabOrder);
+router.put("/reject/:id", authMiddleware, approvedLaboratory, requireLabOrderOwner("id"), rejectLabOrder);
 
 router.put(
   "/assign-collector/:id",
   authMiddleware,
   approvedLaboratory,
+  requireLabOrderOwner("id"),
   assignSampleCollector
 );
 
@@ -159,6 +166,7 @@ router.put(
   "/collector-on-the-way/:id",
   authMiddleware,
   approvedLaboratory,
+  requireLabOrderOwner("id"),
   collectorOnTheWay
 );
 
@@ -166,6 +174,7 @@ router.put(
   "/sample-collected/:id",
   authMiddleware,
   approvedLaboratory,
+  requireLabOrderOwner("id"),
   markSampleCollected
 );
 
@@ -173,6 +182,7 @@ router.put(
   "/sample-received/:id",
   authMiddleware,
   approvedLaboratory,
+  requireLabOrderOwner("id"),
   markSampleReceived
 );
 
@@ -180,6 +190,7 @@ router.put(
   "/start-testing/:id",
   authMiddleware,
   approvedLaboratory,
+  requireLabOrderOwner("id"),
   startTesting
 );
 
@@ -187,6 +198,7 @@ router.put(
   "/status/:id",
   authMiddleware,
   approvedLaboratory,
+  requireLabOrderOwner("id"),
   updateLabOrderStatus
 );
 
@@ -194,7 +206,7 @@ router.put(
 // UPLOAD LAB REPORT
 // ==========================================================
 
-router.put("/report/:id", authMiddleware, approvedLaboratory, uploadReport);
+router.put("/report/:id", authMiddleware, approvedLaboratory, requireLabOrderOwner("id"), uploadReport);
 
 
 // ==========================================================
@@ -206,6 +218,7 @@ router.put(
   "/prescription-payment/amount/:id",
   authMiddleware,
   approvedLaboratory,
+  requireLabOrderOwner("id"),
   setPrescriptionLabAmount
 );
 
@@ -214,7 +227,8 @@ router.put(
 // Keep generic route last.
 // ==========================================================
 
-router.get("/:id", getLabOrderById);
+router.get("/:id",
+  authMiddleware, getLabOrderById);
 
 
 
