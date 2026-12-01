@@ -9,7 +9,9 @@
     "test:auth-otp": "node --test test/authOtp.test.js",
     "test:account-deletion": "node --test test/accountDeletion.test.js",
     "test:access-control": "node --test test/accessControl.test.js",
-    "test:admin-login": "node --test test/adminLogin.test.js"
+    "test:admin-login": "node --test test/adminLogin.test.js",
+    "db:reset:check": "node scripts/resetDatabase.js",
+    "db:reset:delete": "node scripts/resetDatabase.js --delete --confirm=DELETE-ALL-TEST-DATA"
   },
   "keywords": [
     "healthhome",
