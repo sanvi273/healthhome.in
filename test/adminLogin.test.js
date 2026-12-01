@@ -58,6 +58,11 @@ test.beforeEach(() => {
       }),
     };
   });
+  stub(User, "find", (query) => ({
+    select: () => ({
+      limit: () => Promise.resolve(query.role === "admin" && accountInDb ? [accountInDb] : []),
+    }),
+  }));
   stub(AuthRateLimit, "findById", (id) => ({
     select() { return this; },
     lean: () => Promise.resolve(failures.has(id)
@@ -185,22 +190,51 @@ test("first sign-in with the .env credentials creates the admin account", async 
   assert.equal(jwt.verify(res.body.token, process.env.JWT_SECRET).id, "64b0000000000000000000bb");
 });
 
-test("never promotes an existing patient/professional that uses the admin phone or email", async () => {
-  accountInDb = null;
-  stub(User, "findOne", (query) => ({
-    select: () => {
-      const found = query.role ? null : { _id: "64b0000000000000000000cc", role: "patient" };
-      return {
+function stubLookups({ phoneTaken = false, emailTaken = false } = {}) {
+  const patient = { _id: "64b0000000000000000000cc", role: "patient" };
+  stub(User, "findOne", (query) => {
+    let found = null;
+    if (!query.role && query.phone) found = phoneTaken ? patient : null;
+    if (!query.role && query.email) found = emailTaken ? patient : null;
+    return {
+      select: () => ({
         lean: () => Promise.resolve(found),
         then: (resolve, reject) => Promise.resolve(found).then(resolve, reject),
-      };
-    },
-  }));
-  stub(User, "create", async () => { throw new Error("must not create a duplicate account"); });
+      }),
+    };
+  });
+}
+
+test("admin phone already used by a patient: patient untouched, admin still signs in", async () => {
+  accountInDb = null;
+  stubLookups({ phoneTaken: true });
+  let created;
+  stub(User, "create", async (doc) => { created = doc; return { _id: "64b0000000000000000000dd", ...doc }; });
+  stub(User, "findOneAndUpdate", () => { throw new Error("must never modify the patient account"); });
+  stub(User, "updateOne", () => { throw new Error("must never modify the patient account"); });
   const res = await call(adminLogin, { identifier: "9876543210", password: ENV.ADMIN_PASSWORD });
-  assert.equal(res.statusCode, 409);
-  assert.equal(res.body.code, "ADMIN_IDENTITY_IN_USE");
-  assert.equal(res.body.token, undefined);
+  assert.equal(res.statusCode, 200);
+  assert.equal(created.role, "admin");
+  assert.equal(created.phone, "", "shared phone is not copied onto the admin record");
+  assert.equal(created.email, "admin@example.com");
+});
+
+test("admin email and phone both used by others: separate admin record with fallback email", async () => {
+  accountInDb = null;
+  stubLookups({ phoneTaken: true, emailTaken: true });
+  let created;
+  stub(User, "create", async (doc) => { created = doc; return { _id: "64b0000000000000000000ee", ...doc }; });
+  const res = await call(adminLogin, { identifier: "admin@example.com", password: ENV.ADMIN_PASSWORD });
+  assert.equal(res.statusCode, 200);
+  assert.equal(created.phone, "");
+  assert.equal(created.email, "env-admin@admin.healthhome.invalid");
+});
+
+test("wrong password never creates an admin account", async () => {
+  accountInDb = null;
+  stub(User, "create", async () => { throw new Error("must not create on failed login"); });
+  const res = await call(adminLogin, { identifier: "9876543210", password: "wrong" });
+  assert.equal(res.statusCode, 401);
 });
 
 test("phone OTP login refuses the admin role", async () => {

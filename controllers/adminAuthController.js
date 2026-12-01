@@ -82,8 +82,11 @@ async function recordFailure(key) {
 const ADMIN_FIELDS =
   "name email role phone profileImage accountStatus verificationStatus verificationId addresses";
 
+// Used when the .env email already belongs to another account.
+const ENV_ADMIN_FALLBACK_EMAIL = "env-admin@admin.healthhome.invalid";
+
 function adminIdentities(admin) {
-  const identities = [];
+  const identities = [{ email: ENV_ADMIN_FALLBACK_EMAIL }];
   const phones = phoneVariants(admin.phone);
   if (phones.length) identities.push({ phone: { $in: phones } });
   if (admin.email) identities.push({ email: admin.email });
@@ -92,30 +95,42 @@ function adminIdentities(admin) {
 
 // The .env credentials are the source of truth, so the admin account is
 // created on the first successful sign-in instead of needing createAdmin.js.
-// A phone/email already used by a patient or professional is never promoted.
+// Sign-in is always checked against .env, so the admin record does not need
+// to share a phone/email with anyone: if a patient or professional already
+// uses the .env phone or email, that account is left untouched and the admin
+// record is created without it.
 async function ensureAdminAccount(admin) {
   const identities = adminIdentities(admin);
   const existing = await User.findOne({ role: "admin", $or: identities }).select(ADMIN_FIELDS);
   if (existing) return { user: existing };
 
-  const conflict = await User.findOne({ $or: identities }).select("_id role").lean();
-  if (conflict) return { conflict: true };
-
   const phone = localPhone(admin.phone);
-  try {
-    const created = await User.create({
-      name: "HealthHome Admin",
-      email: admin.email || `admin-${phone}@admin.healthhome.invalid`,
-      phone,
-      role: "admin",
-      accountStatus: "ACTIVE",
-      verificationStatus: "NOT_REQUIRED",
-    });
-    return { user: created };
-  } catch (error) {
-    if (error.code === 11000) return { conflict: true };
-    throw error;
-  }
+  const phones = phoneVariants(admin.phone);
+  const phoneTaken = phones.length
+    ? Boolean(await User.findOne({ phone: { $in: phones } }).select("_id").lean())
+    : false;
+  const emailTaken = admin.email
+    ? Boolean(await User.findOne({ email: admin.email }).select("_id").lean())
+    : false;
+
+  const created = await User.create({
+    name: "HealthHome Admin",
+    email: admin.email && !emailTaken
+      ? admin.email
+      : ENV_ADMIN_FALLBACK_EMAIL,
+    phone: phone && !phoneTaken ? phone : "",
+    role: "admin",
+    accountStatus: "ACTIVE",
+    verificationStatus: "NOT_REQUIRED",
+  });
+  return { user: created };
+}
+
+// Later sign-ins find the admin record by role when it was created without
+// the shared phone/email.
+async function findOnlyAdmin() {
+  const admins = await User.find({ role: "admin" }).select(ADMIN_FIELDS).limit(2);
+  return admins.length === 1 ? admins[0] : null;
 }
 
 const adminLogin = async (req, res) => {
@@ -164,15 +179,9 @@ const adminLogin = async (req, res) => {
       });
     }
 
-    const { user, conflict } = await ensureAdminAccount(admin);
-    if (conflict || !user) {
-      console.error("ADMIN LOGIN: ADMIN_PHONE/ADMIN_EMAIL already belongs to a non-admin account.");
-      return res.status(409).json({
-        success: false,
-        code: "ADMIN_IDENTITY_IN_USE",
-        message: "The admin phone/email in the server settings is already used by a patient or professional account. Set a different ADMIN_PHONE and ADMIN_EMAIL on the server.",
-      });
-    }
+    const user = (await User.findOne({ role: "admin", $or: adminIdentities(admin) }).select(ADMIN_FIELDS)) ||
+      (await findOnlyAdmin()) ||
+      (await ensureAdminAccount(admin)).user;
 
     if (user.accountStatus !== "ACTIVE") {
       return res.status(403).json({ success: false, message: "This admin account is suspended." });
