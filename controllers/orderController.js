@@ -4,6 +4,7 @@ const Order = require("../models/orderModel");
 const Medicine = require("../models/medicine");
 const Pharmacy = require("../models/pharmacy");
 const User = require("../models/user");
+const Prescription = require("../models/prescriptionModel");
 
 const escapeRegExp = (value) =>
   String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -11,6 +12,37 @@ const normalizePhone = (value) =>
   String(value || "").replace(/\D/g, "").slice(-10);
 const normalizeMedicineName = (value) =>
   String(value || "").trim().replace(/\s+/g, " ").toLowerCase();
+// A prescription-only medicine may be ordered through /orders/place only when
+// the cart item came from one of this patient's doctor prescriptions in
+// HealthHome and that prescription lists the medicine. Otherwise the patient
+// must use the upload-prescription order, which the pharmacy reviews.
+const prescriptionCoversMedicine = async ({
+  prescriptionId,
+  patientPhone,
+  medicine,
+}) => {
+  const id = String(prescriptionId || "").trim();
+  if (!/^[a-f\d]{24}$/i.test(id)) return false;
+
+  const prescription = await Prescription.findById(id)
+    .select("patientPhone medicines.medicine medicines.medicineId")
+    .lean();
+  if (!prescription) return false;
+
+  const patientKey = normalizePhone(patientPhone);
+  if (!patientKey || normalizePhone(prescription.patientPhone) !== patientKey) {
+    return false;
+  }
+
+  const medicineName = normalizeMedicineName(medicine.medicineName);
+  const medicineId = String(medicine._id);
+  return (prescription.medicines || []).some(
+    (item) =>
+      String(item.medicineId || "") === medicineId ||
+      normalizeMedicineName(item.medicine) === medicineName,
+  );
+};
+
 const RETURN_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
 
 const findOrderOwnedByPharmacyUser = async (order, user) => {
@@ -924,6 +956,28 @@ const placeOrder = async (
         return res.status(404).json({
           success: false,
           message: `${requestedMedicineName || "Medicine"} was not found in the selected pharmacy.`,
+        });
+      }
+
+      // ------------------------------------------------------
+      // PRESCRIPTION-ONLY MEDICINE
+      // ------------------------------------------------------
+
+      if (
+        medicine.prescriptionRequired === true &&
+        !(await prescriptionCoversMedicine({
+          prescriptionId: item.prescriptionId,
+          patientPhone,
+          medicine,
+        }))
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "PRESCRIPTION_REQUIRED",
+          medicineName: medicine.medicineName,
+          message:
+            `${medicine.medicineName} needs a doctor's prescription. ` +
+            "Remove it from your cart, or upload your prescription to order it.",
         });
       }
 

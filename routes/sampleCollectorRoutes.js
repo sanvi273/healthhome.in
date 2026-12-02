@@ -1,6 +1,7 @@
 const express = require("express");
 
 const router = express.Router();
+const authMiddleware = require("../middleware/authMiddleware");
 
 const {
   addSampleCollector,
@@ -16,6 +17,7 @@ const {
 
 router.post(
   "/add",
+  authMiddleware,
   addSampleCollector
 );
 
@@ -36,6 +38,7 @@ router.get(
 
 router.put(
   "/:id",
+  authMiddleware,
   updateSampleCollector
 );
 
@@ -46,6 +49,7 @@ router.put(
 
 router.delete(
   "/:id",
+  authMiddleware,
   deleteSampleCollector
 );
 

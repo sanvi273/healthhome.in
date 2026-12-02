@@ -78,10 +78,102 @@ const isAllowedLegacyCloudinaryUrl = (value) => {
   }
 };
 
-const getPatientReportBytes = async (report) => {
-  let deliveryUrl = "";
+// ------------------------------------------------------------
+// FAST REPORT DELIVERY
+// Phone photos are often 3-5 MB. Doctors view them on a phone screen, so
+// photo reports are delivered as a JPEG limited to 1600 px (usually 150-400
+// KB). The original stays untouched in Cloudinary. PDFs are sent as stored.
+// Recently opened reports are kept in memory for a few minutes so reopening
+// is instant. Access checks always run before this function is called.
+// ------------------------------------------------------------
+
+const REPORT_CACHE_TTL_MS = 10 * 60 * 1000;
+const REPORT_CACHE_MAX_ITEMS = 40;
+const REPORT_CACHE_MAX_BYTES = 60 * 1024 * 1024;
+const REPORT_CACHE_MAX_ITEM_BYTES = 8 * 1024 * 1024;
+const PREVIEW_TRANSFORMATION = "w_1600,h_1600,c_limit,q_auto:good,f_jpg";
+const FETCH_TIMEOUT_MS = 20000;
+
+const reportCache = new Map();
+let reportCacheBytes = 0;
+
+const cacheKeyFor = (report) =>
+  String(report?.storagePublicId || report?.fileUrl || "").trim();
+
+const readCachedReport = (key) => {
+  if (!key) return null;
+  const entry = reportCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    reportCache.delete(key);
+    reportCacheBytes -= entry.bytes.length;
+    return null;
+  }
+  // Refresh position so the most recently used reports stay longest.
+  reportCache.delete(key);
+  reportCache.set(key, entry);
+  return { bytes: entry.bytes, fileType: entry.fileType };
+};
+
+const storeCachedReport = (key, delivered) => {
+  if (!key || delivered.bytes.length > REPORT_CACHE_MAX_ITEM_BYTES) return;
+  const previous = reportCache.get(key);
+  if (previous) {
+    reportCache.delete(key);
+    reportCacheBytes -= previous.bytes.length;
+  }
+  reportCache.set(key, {
+    ...delivered,
+    expiresAt: Date.now() + REPORT_CACHE_TTL_MS,
+  });
+  reportCacheBytes += delivered.bytes.length;
+  while (
+    reportCache.size > REPORT_CACHE_MAX_ITEMS ||
+    reportCacheBytes > REPORT_CACHE_MAX_BYTES
+  ) {
+    const [oldestKey, oldest] = reportCache.entries().next().value;
+    reportCache.delete(oldestKey);
+    reportCacheBytes -= oldest.bytes.length;
+  }
+};
+
+const isPdfReport = (report) =>
+  String(report?.fileFormat || "").toLowerCase() === "pdf" ||
+  String(report?.fileType || "").toLowerCase().includes("pdf") ||
+  /\.pdf(\?|$)/i.test(String(report?.fileUrl || ""));
+
+// Signed, server-side-only URL for a smaller copy of an image report.
+const previewUrlFor = (report) => {
+  if (isPdfReport(report)) return "";
+
+  if (report?.storagePublicId && report?.resourceType === "image") {
+    return cloudinary.url(report.storagePublicId, {
+      resource_type: "image",
+      type: "authenticated",
+      sign_url: true,
+      secure: true,
+      raw_transformation: PREVIEW_TRANSFORMATION,
+      format: "jpg",
+    });
+  }
+
+  if (
+    !report?.storagePublicId &&
+    isAllowedLegacyCloudinaryUrl(report?.fileUrl) &&
+    String(report.fileUrl).includes("/image/upload/")
+  ) {
+    return String(report.fileUrl).replace(
+      "/image/upload/",
+      `/image/upload/${PREVIEW_TRANSFORMATION}/`,
+    );
+  }
+
+  return "";
+};
+
+const originalUrlFor = (report) => {
   if (report?.storagePublicId && report?.resourceType && report?.fileFormat) {
-    deliveryUrl = cloudinary.utils.private_download_url(
+    return cloudinary.utils.private_download_url(
       report.storagePublicId,
       report.fileFormat,
       {
@@ -91,24 +183,27 @@ const getPatientReportBytes = async (report) => {
         attachment: false,
       },
     );
-  } else if (isAllowedLegacyCloudinaryUrl(report?.fileUrl)) {
+  }
+  if (isAllowedLegacyCloudinaryUrl(report?.fileUrl)) {
     // Legacy uploads used Cloudinary's public delivery type. Fetch them through
     // this authenticated, ownership-checked endpoint instead of returning the
     // public storage URL to the Flutter client.
-    deliveryUrl = report.fileUrl;
-  } else {
-    const error = new Error("Stored report file reference is unavailable.");
-    error.statusCode = 404;
-    throw error;
+    return report.fileUrl;
   }
+  return "";
+};
 
-  const response = await fetch(deliveryUrl, { redirect: "error" });
+const fetchReportBytes = async (url) => {
+  const options = { redirect: "error" };
+  if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) {
+    options.signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+  }
+  const response = await fetch(url, options);
   if (!response.ok) {
     const error = new Error("Stored report file could not be retrieved.");
     error.statusCode = response.status === 404 ? 404 : 502;
     throw error;
   }
-
   const bytes = Buffer.from(await response.arrayBuffer());
   const detected = detectPatientReportFormat(bytes);
   if (!detected) {
@@ -116,8 +211,37 @@ const getPatientReportBytes = async (report) => {
     error.statusCode = 415;
     throw error;
   }
-
   return { bytes, fileType: detected.fileType };
+};
+
+const getPatientReportBytes = async (report) => {
+  const cacheKey = cacheKeyFor(report);
+  const cached = readCachedReport(cacheKey);
+  if (cached) return cached;
+
+  const originalUrl = originalUrlFor(report);
+  if (!originalUrl) {
+    const error = new Error("Stored report file reference is unavailable.");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  let delivered = null;
+  const previewUrl = previewUrlFor(report);
+  if (previewUrl) {
+    try {
+      delivered = await fetchReportBytes(previewUrl);
+    } catch (_) {
+      // Fall back to the original file if the smaller copy is unavailable
+      // (for example, if the Cloudinary account restricts transformations).
+      delivered = null;
+    }
+  }
+
+  if (!delivered) delivered = await fetchReportBytes(originalUrl);
+
+  storeCachedReport(cacheKey, delivered);
+  return delivered;
 };
 
 module.exports = {
