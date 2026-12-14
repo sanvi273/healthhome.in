@@ -2,6 +2,7 @@ console.log("✅ prescriptionRoutes.js loaded");
 
 const express = require("express");
 const authMiddleware = require("../middleware/authMiddleware");
+const { notifyOnSuccess, prescriptionSent } = require("../middleware/notifyOnSuccess");
 const verificationMiddleware = require("../middleware/verificationMiddleware");
 const {
   requireSelfPhoneParam,
@@ -89,6 +90,7 @@ router.put(
   authMiddleware,
   approvedDoctor,
   requirePrescriptionDoctor("id"),
+  notifyOnSuccess(prescriptionSent),
   sendPrescription
 );
 

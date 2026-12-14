@@ -71,7 +71,11 @@ test("admin analytics returns totals and per-provider breakdown for selected ran
     assert.equal(response.body.totals.totalServiceRecords, 3);
     assert.equal(response.body.totals.paidServiceRecords, 2);
     assert.equal(response.body.totals.grossCollected, 1500);
-    assert.equal(response.body.totals.providerPayableEstimate, 1425);
+    // Doctor: Rs1000 paid online, not a video consultation -> no platform fee,
+    // Razorpay 2.36% (Rs23.60) taken from the doctor's payout -> Rs976.40.
+    // Pharmacy: saved breakdown (Rs475 payout) is kept.
+    assert.equal(response.body.totals.providerPayableEstimate, 1451.4);
+    assert.equal(response.body.earningsRules.videoConsultationFee, 30);
     assert.equal(response.body.services.doctor.providers[0].providerName, "Dr Rao");
     assert.equal(response.body.services.medicine.providers[0].providerPayableEstimate, 475);
     assert.equal(response.body.services.laboratory.paidCount, 0);

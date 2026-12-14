@@ -73,4 +73,32 @@ async function sendToUser(userId, payload) {
   }
 }
 
-module.exports = { sendToUser };
+// General app notifications (orders, lab bookings, prescriptions). Sent with
+// Firebase Cloud Messaging, which is free, instead of OneSignal.
+async function sendNotificationToUser(userId, { title, body, data = {} }) {
+  const devices = await DeviceRegistration.find({ userId }).select("deviceToken").lean();
+  if (!devices.length) return { delivered: 0, reason: "No registered devices" };
+  const messaging = getMessaging();
+  const response = await messaging.sendEachForMulticast({
+    tokens: devices.map((device) => device.deviceToken),
+    notification: { title: String(title || "HealthHome"), body: String(body || "") },
+    data: Object.fromEntries(
+      Object.entries({ type: "app_update", ...data }).map(([key, value]) => [key, String(value ?? "")]),
+    ),
+    android: {
+      priority: "high",
+      notification: { channelId: "healthhome_updates", sound: "default" },
+    },
+  });
+  const invalid = [];
+  response.responses.forEach((result, index) => {
+    const code = result.error?.code;
+    if (["messaging/invalid-registration-token", "messaging/registration-token-not-registered"].includes(code)) {
+      invalid.push(devices[index].deviceToken);
+    }
+  });
+  if (invalid.length) await DeviceRegistration.deleteMany({ deviceToken: { $in: invalid } });
+  return { delivered: response.successCount, failed: response.failureCount };
+}
+
+module.exports = { sendToUser, sendNotificationToUser };

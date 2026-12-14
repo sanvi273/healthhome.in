@@ -227,7 +227,13 @@ const getPatientReportBytes = async (report) => {
   }
 
   let delivered = null;
-  const previewUrl = previewUrlFor(report);
+  let previewUrl = "";
+  try {
+    previewUrl = previewUrlFor(report);
+  } catch (_) {
+    // Could not build a smaller-copy URL; the original file is used below.
+    previewUrl = "";
+  }
   if (previewUrl) {
     try {
       delivered = await fetchReportBytes(previewUrl);

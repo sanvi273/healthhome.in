@@ -1,5 +1,6 @@
 const express = require("express");
 const authMiddleware = require("../middleware/authMiddleware");
+const { notifyOnSuccess, medicineOrderStatus, prescriptionOrderPriced } = require("../middleware/notifyOnSuccess");
 const verificationMiddleware = require("../middleware/verificationMiddleware");
 const {
   requireAdmin,
@@ -74,6 +75,7 @@ router.put(
   "/prescription/confirm/:id",
   authMiddleware,
   approvedPharmacy,
+  notifyOnSuccess(prescriptionOrderPriced),
   confirmPrescriptionOrder
 );
 
@@ -156,6 +158,7 @@ router.put(
   authMiddleware,
   approvedPharmacy,
   requirePharmacyOrderOwner("id"),
+  notifyOnSuccess(medicineOrderStatus),
   updateOrderStatus
 );
 

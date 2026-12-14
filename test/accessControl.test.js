@@ -242,27 +242,3 @@ test("lab order list is scoped to the caller", async () => {
   assert.equal(lastFilter, undefined);
 });
 
-test("OneSignal update is bound to the authenticated user, not a phone in the body", async () => {
-  let updatedId;
-  stub(User, "findByIdAndUpdate", (id, update) => {
-    updatedId = id;
-    assert.deepEqual(update, { oneSignalId: "sub-123" });
-    return Promise.resolve({ _id: id });
-  });
-  stub(User, "findOneAndUpdate", () => { throw new Error("must not look up users by phone"); });
-  const res = {
-    statusCode: 200,
-    status(code) { this.statusCode = code; return this; },
-    json(body) { this.body = body; return this; },
-  };
-  await authController.updateOneSignalId(
-    { user: { id: ids.patient }, body: { phone: "9123456780", oneSignalId: "sub-123" } },
-    res,
-  );
-  assert.equal(res.statusCode, 200);
-  assert.equal(updatedId, ids.patient);
-
-  const bad = { ...res, statusCode: 200 };
-  await authController.updateOneSignalId({ user: { id: ids.patient }, body: {} }, bad);
-  assert.equal(bad.statusCode, 400);
-});

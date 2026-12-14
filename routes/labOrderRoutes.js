@@ -1,6 +1,7 @@
 
 const express = require("express");
 const authMiddleware = require("../middleware/authMiddleware");
+const { notifyOnSuccess, labOrderStatus } = require("../middleware/notifyOnSuccess");
 const verificationMiddleware = require("../middleware/verificationMiddleware");
 const { requireLabOrderOwner } = require("../middleware/accessControl");
 const approvedLaboratory = verificationMiddleware(["laboratory"]);
@@ -148,11 +149,11 @@ router.put(
 // LABORATORY BOOKING WORKFLOW
 // ==========================================================
 
-router.put("/accept/:id", authMiddleware, approvedLaboratory, requireLabOrderOwner("id"), acceptLabOrder);
+router.put("/accept/:id", authMiddleware, approvedLaboratory, requireLabOrderOwner("id"), notifyOnSuccess(labOrderStatus), acceptLabOrder);
 
 // Legacy endpoint retained for compatibility.
 // The updated dashboard should use Reschedule instead.
-router.put("/reject/:id", authMiddleware, approvedLaboratory, requireLabOrderOwner("id"), rejectLabOrder);
+router.put("/reject/:id", authMiddleware, approvedLaboratory, requireLabOrderOwner("id"), notifyOnSuccess(labOrderStatus), rejectLabOrder);
 
 router.put(
   "/assign-collector/:id",
@@ -199,6 +200,7 @@ router.put(
   authMiddleware,
   approvedLaboratory,
   requireLabOrderOwner("id"),
+  notifyOnSuccess(labOrderStatus),
   updateLabOrderStatus
 );
 

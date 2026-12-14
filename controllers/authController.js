@@ -474,63 +474,10 @@ const loginUser = async (req, res) => {
 };
 
 // ============================================================
-// UPDATE ONESIGNAL ID
-// ============================================================
-
-const updateOneSignalId = async (req, res) => {
-    try {
-        // Bind the push subscription to the authenticated account. The body
-        // phone number is ignored: trusting it let anyone overwrite another
-        // user's subscription and probe which phone numbers are registered.
-        const oneSignalId = typeof req.body?.oneSignalId === "string"
-            ? req.body.oneSignalId.trim()
-            : "";
-
-        if (!oneSignalId || oneSignalId.length > 200) {
-            return res.status(400).json({
-                success: false,
-                message: "A valid OneSignal ID is required",
-            });
-        }
-
-        const user = await User.findByIdAndUpdate(
-            req.user.id,
-            {
-                oneSignalId,
-            },
-            {
-                new: true,
-            }
-        );
-
-        if (!user) {
-            return res.status(404).json({
-                success: false,
-                message: "User not found",
-            });
-        }
-
-        return res.status(200).json({
-            success: true,
-            message: "OneSignal ID Updated",
-        });
-
-    } catch (error) {
-        console.error("ONESIGNAL UPDATE ERROR:", error.message);
-
-        return res.status(500).json({
-            success: false,
-            message: "Unable to update notification settings.",
-        });
-    }
-};
-
-// ============================================================
 // EXPORTS
 // ============================================================
 
 module.exports = {
     loginUser,
-    updateOneSignalId,
     generateVerificationId,
 };

@@ -180,7 +180,11 @@ test("keeps legacy report retrieval restricted to the configured Cloudinary host
 
   try {
     const result = await storage.getPatientReportBytes({ fileUrl: legacyUrl });
-    assert.equal(requestedUrl, legacyUrl);
+    // Photo reports are fetched as a smaller copy from the same allowed host.
+    assert.equal(
+      requestedUrl,
+      "https://res.cloudinary.com/healthhome/image/upload/w_1600,h_1600,c_limit,q_auto:good,f_jpg/legacy-report.jpg",
+    );
     assert.equal(result.fileType, "image/jpeg");
     await assert.rejects(
       storage.getPatientReportBytes({
