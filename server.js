@@ -46,9 +46,6 @@ const app = express();
 
 app.use(cors());
 
-// Compress JSON responses (faster loading on mobile data).
-app.use("/api", require("./middleware/gzipJson"));
-
 // ============================================================
 // RAZORPAY WEBHOOK RAW BODY
 // ============================================================
