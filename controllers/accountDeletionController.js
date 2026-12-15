@@ -25,13 +25,22 @@ const {
   phoneLookupQuery,
   verifyFirebaseIdToken,
 } = require("../services/firebaseAdminAuth");
+const { verifyEmailLoginToken } = require("../services/emailOtpService");
 
 // Exposed for focused tests. No secrets are stored here.
 const deps = {
   getFirebaseAuth,
   verifyFirebaseIdToken,
+  verifyEmailLoginToken,
   cloudinary,
 };
+
+// Stored phone ("9876543210" or "+<digits>") in the normalized form used by
+// phoneLookupQuery ("919876543210").
+function normalizedStoredPhone(phone) {
+  const digits = String(phone || "").replace(/\D/g, "");
+  return /^[6-9]\d{9}$/.test(digits) ? `91${digits}` : digits;
+}
 
 const models = {
   User,
@@ -164,6 +173,10 @@ function firebaseErrorStatus(error) {
 async function deleteAccount(req, res) {
   try {
     const idToken = (req.body && req.body.idToken) || "";
+    const emailToken = (req.body && req.body.emailToken) || "";
+    if (emailToken) {
+      return deleteEmailAccount(req, res, emailToken);
+    }
     if (typeof idToken !== "string" || idToken.trim().length < 20) {
       return res.status(400).json({
         success: false,
@@ -219,6 +232,52 @@ async function deleteAccount(req, res) {
       }
     }
 
+    return deleteAccountData(req, res, user, userId, identity);
+  } catch (error) {
+    console.error("ACCOUNT DELETE FAILED", { errorType: error.code || error.name || "UnknownError" });
+    return res.status(500).json({
+      success: false,
+      message: "Could not delete the account. Please try again later.",
+    });
+  }
+}
+
+// Email accounts confirm deletion with a fresh code sent to their email.
+// They have no Firebase sign-in account to remove.
+async function deleteEmailAccount(req, res, emailToken) {
+  let proof;
+  try {
+    proof = deps.verifyEmailLoginToken(emailToken);
+  } catch (_) {
+    return res.status(401).json({
+      success: false,
+      message: "Your email code expired. Please ask for a new code.",
+    });
+  }
+  const userId = String(req.user && req.user.id || "");
+  const user = await models.User.findById(userId)
+    .select("role phone email authProvider profileImagePublicId")
+    .lean();
+  if (!user) {
+    return res.status(404).json({
+      success: false,
+      message: "Account not found. Please sign in again.",
+    });
+  }
+  if (String(user.email || "").toLowerCase() !== proof.email ||
+      !["email", "google"].includes(user.authProvider)) {
+    return res.status(403).json({
+      success: false,
+      message: "The verified email does not match this account.",
+    });
+  }
+  return deleteAccountData(req, res, user, userId, {
+    normalizedPhone: normalizedStoredPhone(user.phone),
+  });
+}
+
+async function deleteAccountData(req, res, user, userId, identity) {
+  try {
     const phoneQuery = phoneLookupQuery(identity.normalizedPhone);
     const objectIdQuery = { $in: [userId] };
     const stringIdQuery = { $in: [userId] };

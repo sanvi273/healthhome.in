@@ -7,6 +7,7 @@ const VerificationCounter = require("../models/verificationCounter");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { sessionTokenOptions } = require("../utils/sessionToken");
+const { resolveLoginIdentity } = require("../services/loginIdentity");
 
 // ============================================================
 // GENERATE HEALTHHOME VERIFICATION ID
@@ -302,15 +303,16 @@ const loginUser = async (req, res) => {
     try {
         const {
             idToken,
+            emailToken,
             role,
             termsAcceptanceToken,
         } = req.body || {};
 
-        // Firebase verifies the OTP (phone) or the Google account on-device.
-        // The backend verifies the signed ID token: phone logins are matched
-        // by the verified phone number, Google logins by the Google account
-        // ID (never by email alone).
-        const identity = await firebaseAdminAuth.verifyFirebaseIdentity(idToken);
+        // Phone login: Firebase checked the SMS code and signed an ID token.
+        // Email login: HealthHome checked the emailed code and signed an
+        // email token. Phone accounts are matched by the verified number,
+        // email accounts by the verified email address.
+        const identity = await resolveLoginIdentity({ idToken, emailToken });
         const requestedRole = String(role || "").trim().toLowerCase();
         const normalizedRole = requestedRole === "lab" ? "laboratory" : requestedRole;
         if (!["patient", "doctor", "laboratory", "pharmacy", "admin"].includes(normalizedRole)) {
@@ -324,14 +326,15 @@ const loginUser = async (req, res) => {
             });
         }
 
-        const isGoogle = identity.method === "google";
-        const matches = isGoogle
+        const isEmail = identity.method === "email";
+        // Only accounts created with email (or the old Google sign-in, whose
+        // email Google verified) can log in by email. Phone accounts never
+        // match by email, because older ones stored made-up addresses.
+        const matches = isEmail
             ? await User.find({
                 role: { $ne: "admin" },
-                $or: [
-                    { googleUid: identity.uid },
-                    { email: identity.email, authProvider: "google" },
-                ],
+                email: identity.email,
+                authProvider: { $in: ["email", "google"] },
             }).limit(2)
             : await User.find({
                 role: { $ne: "admin" },
@@ -343,8 +346,8 @@ const loginUser = async (req, res) => {
                 success: false,
                 code: "ACCOUNT_NOT_FOUND",
                 method: identity.method,
-                message: isGoogle
-                    ? "No HealthHome account uses this Google account. Please sign up."
+                message: isEmail
+                    ? "No HealthHome account uses this email. Please sign up."
                     : "No HealthHome account uses this verified phone number. Please sign up.",
             });
         }
@@ -352,7 +355,9 @@ const loginUser = async (req, res) => {
             return res.status(409).json({
                 success: false,
                 code: "DUPLICATE_PHONE_ACCOUNTS",
-                message: "More than one HealthHome account uses this phone number. Please contact support.",
+                message: isEmail
+                    ? "More than one HealthHome account uses this email. Please contact support."
+                    : "More than one HealthHome account uses this phone number. Please contact support.",
             });
         }
         const user = matches[0];
@@ -363,15 +368,10 @@ const loginUser = async (req, res) => {
             return res.status(403).json({
                 success: false,
                 code: "ACCOUNT_ROLE_MISMATCH",
-                message: isGoogle
-                    ? "This Google account is registered under a different account type. Please select that role."
+                message: isEmail
+                    ? "This email is registered under a different account type. Please select that role."
                     : "This phone number is registered under a different account type. Please select that role.",
             });
-        }
-
-        if (isGoogle && user.googleUid !== identity.uid) {
-            user.googleUid = identity.uid;
-            await user.save();
         }
 
         // CHECK ACCOUNT SUSPENSION
@@ -476,11 +476,11 @@ const loginUser = async (req, res) => {
                 message: "Phone sign-in is temporarily unavailable. Please try again later.",
             });
         }
-        if (error.code === "GOOGLE_EMAIL_NOT_VERIFIED") {
+        if (error.code === "EMAIL_TOKEN_INVALID") {
             return res.status(401).json({
                 success: false,
-                code: "GOOGLE_EMAIL_NOT_VERIFIED",
-                message: "Please verify your Google account email, then try again.",
+                code: "EMAIL_TOKEN_INVALID",
+                message: error.message,
             });
         }
         if (error.code === "FIREBASE_ID_TOKEN_INVALID" ||

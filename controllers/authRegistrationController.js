@@ -1,5 +1,6 @@
 const jwt = require("jsonwebtoken");
 const { sessionTokenOptions } = require("../utils/sessionToken");
+const { resolveLoginIdentity } = require("../services/loginIdentity");
 const User = require("../models/user");
 const AuthRateLimit = require("../models/authRateLimit");
 const Verification = require("../models/verification");
@@ -120,6 +121,7 @@ const registerUser = async (req, res) => {
 
     const {
       idToken,
+      emailToken,
       name,
       role,
       label,
@@ -134,12 +136,12 @@ const registerUser = async (req, res) => {
       phone,
     } = req.body || {};
 
-    // Phone sign-up: Firebase verified the number with OTP.
-    // Google sign-up: Google verified the email; the mobile number is
-    // entered once here (not OTP-verified) and must not belong to another
-    // account.
-    const identity = await firebaseAdminAuth.verifyFirebaseIdentity(idToken);
-    const isGoogle = identity.method === "google";
+    // Phone sign-up: Firebase verified the number with an SMS code.
+    // Email sign-up: the emailed code verified the address; the mobile
+    // number is entered once here (no SMS code) and must not belong to
+    // another account.
+    const identity = await resolveLoginIdentity({ idToken, emailToken });
+    const isEmail = identity.method === "email";
     const normalizedRole = normalizeRole(role);
     const normalizedName = String(name || "").trim();
     const normalizedLabel = String(label || "").trim();
@@ -172,7 +174,7 @@ const registerUser = async (req, res) => {
     let normalizedPhone;
     let storedPhone;
     let email;
-    if (isGoogle) {
+    if (isEmail) {
       const digits = String(phone || "").replace(/\D/g, "");
       const local = digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits;
       if (!/^[6-9]\d{9}$/.test(local)) {
@@ -186,14 +188,12 @@ const registerUser = async (req, res) => {
       storedPhone = local;
       email = identity.email;
 
-      const googleTaken = await User.findOne({
-        $or: [{ googleUid: identity.uid }, { email }],
-      }).select("_id").lean();
-      if (googleTaken) {
+      const emailTaken = await User.findOne({ email }).select("_id").lean();
+      if (emailTaken) {
         return res.status(409).json({
           success: false,
           code: "ACCOUNT_ALREADY_EXISTS",
-          message: "This Google account already has a HealthHome account. Please log in instead.",
+          message: "This email already has a HealthHome account. Please log in instead.",
         });
       }
       const phoneTaken = await User.findOne({
@@ -235,9 +235,8 @@ const registerUser = async (req, res) => {
       email,
       role: normalizedRole,
       phone: storedPhone,
-      authProvider: isGoogle ? "google" : "phone",
-      googleUid: isGoogle ? identity.uid : undefined,
-      phoneVerified: !isGoogle,
+      authProvider: isEmail ? "email" : "phone",
+      phoneVerified: !isEmail,
       label: normalizedLabel,
       fullAddress: normalizedAddress,
       landmark: String(landmark || "").trim(),
@@ -286,11 +285,11 @@ const registerUser = async (req, res) => {
         message: "Phone sign-in is temporarily unavailable. Please try again later.",
       });
     }
-    if (error.code === "GOOGLE_EMAIL_NOT_VERIFIED") {
+    if (error.code === "EMAIL_TOKEN_INVALID") {
       return res.status(401).json({
         success: false,
-        code: "GOOGLE_EMAIL_NOT_VERIFIED",
-        message: "Please verify your Google account email, then try again.",
+        code: "EMAIL_TOKEN_INVALID",
+        message: error.message,
       });
     }
     if (error.code === "FIREBASE_ID_TOKEN_INVALID" ||
@@ -322,7 +321,7 @@ const registerUser = async (req, res) => {
       return res.status(409).json({
         success: false,
         code: "ACCOUNT_ALREADY_EXISTS",
-        message: "An account already uses that phone number or Google account. Please sign in instead.",
+        message: "An account already uses that phone number or email. Please sign in instead.",
       });
     }
     console.error("REGISTRATION FAILED", error.message);

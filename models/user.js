@@ -147,7 +147,7 @@ const userSchema = new mongoose.Schema(
     //   number was entered once at sign-up and is not OTP-verified.
     authProvider: {
       type: String,
-      enum: ["phone", "google", "password"],
+      enum: ["phone", "email", "google", "password"],
       default: "phone",
     },
 
