@@ -452,6 +452,7 @@ const uploadVerificationDocument = async (req, res) => {
 const getMyVerification = async (req, res) => {
   try {
     const user = await User.findById(req.user.id);
+    const verificationId = String(user?.verificationId || "").trim();
 
     if (!user) {
       return res.status(404).json({
@@ -460,12 +461,15 @@ const getMyVerification = async (req, res) => {
       });
     }
 
-    let verification = await Verification.findOne({
-      $or: [
-        { userId: user._id },
-        { verificationId: user.verificationId },
-      ],
-    }).sort({ createdAt: -1 });
+    // Look up by the user's own ID first. Matching by verificationId is only
+    // a fallback for old records, and only when the account has one: an empty
+    // ID would match another user's application.
+    let verification = await Verification.findOne({ userId: user._id })
+      .sort({ createdAt: -1 });
+    if (!verification && verificationId) {
+      verification = await Verification.findOne({ verificationId })
+        .sort({ createdAt: -1 });
+    }
 
     // Repair missing application for a pending professional.
     if (
@@ -500,9 +504,17 @@ const getMyVerification = async (req, res) => {
       await verification.save();
     }
 
+    // The account's status is what the server enforces on every request, so
+    // report that one. If the application record says something different,
+    // the app would bounce between the dashboard and this page.
+    const result = verification.toObject();
+    if (["PENDING", "UNDER_REVIEW", "APPROVED", "REJECTED"].includes(user.verificationStatus)) {
+      result.status = user.verificationStatus;
+    }
+
     return res.status(200).json({
       success: true,
-      verification,
+      verification: result,
     });
   } catch (error) {
     console.error("GET MY VERIFICATION ERROR:", error);
