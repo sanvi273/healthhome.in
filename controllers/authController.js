@@ -7,7 +7,6 @@ const VerificationCounter = require("../models/verificationCounter");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { sessionTokenOptions } = require("../utils/sessionToken");
-const { resolveLoginIdentity } = require("../services/loginIdentity");
 
 // ============================================================
 // GENERATE HEALTHHOME VERIFICATION ID
@@ -303,16 +302,13 @@ const loginUser = async (req, res) => {
     try {
         const {
             idToken,
-            emailToken,
             role,
             termsAcceptanceToken,
         } = req.body || {};
 
-        // Phone login: Firebase checked the SMS code and signed an ID token.
-        // Email login: HealthHome checked the emailed code and signed an
-        // email token. Phone accounts are matched by the verified number,
-        // email accounts by the verified email address.
-        const identity = await resolveLoginIdentity({ idToken, emailToken });
+        // Firebase checks the SMS code on the phone and signs an ID token.
+        // The account is matched by the verified phone number.
+        const identity = await firebaseAdminAuth.verifyFirebaseIdentity(idToken);
         const requestedRole = String(role || "").trim().toLowerCase();
         const normalizedRole = requestedRole === "lab" ? "laboratory" : requestedRole;
         if (!["patient", "doctor", "laboratory", "pharmacy", "admin"].includes(normalizedRole)) {
@@ -326,38 +322,23 @@ const loginUser = async (req, res) => {
             });
         }
 
-        const isEmail = identity.method === "email";
-        // Only accounts created with email (or the old Google sign-in, whose
-        // email Google verified) can log in by email. Phone accounts never
-        // match by email, because older ones stored made-up addresses.
-        const matches = isEmail
-            ? await User.find({
-                role: { $ne: "admin" },
-                email: identity.email,
-                authProvider: { $in: ["email", "google"] },
-            }).limit(2)
-            : await User.find({
-                role: { $ne: "admin" },
-                phone: firebaseAdminAuth.phoneLookupQuery(identity.normalizedPhone),
-            }).limit(2);
+        const matches = await User.find({
+            role: { $ne: "admin" },
+            phone: firebaseAdminAuth.phoneLookupQuery(identity.normalizedPhone),
+        }).limit(2);
 
         if (!matches.length) {
             return res.status(404).json({
                 success: false,
                 code: "ACCOUNT_NOT_FOUND",
-                method: identity.method,
-                message: isEmail
-                    ? "No HealthHome account uses this email. Please sign up."
-                    : "No HealthHome account uses this verified phone number. Please sign up.",
+                message: "No HealthHome account uses this verified phone number. Please sign up.",
             });
         }
         if (matches.length > 1) {
             return res.status(409).json({
                 success: false,
                 code: "DUPLICATE_PHONE_ACCOUNTS",
-                message: isEmail
-                    ? "More than one HealthHome account uses this email. Please contact support."
-                    : "More than one HealthHome account uses this phone number. Please contact support.",
+                message: "More than one HealthHome account uses this phone number. Please contact support.",
             });
         }
         const user = matches[0];
@@ -368,9 +349,7 @@ const loginUser = async (req, res) => {
             return res.status(403).json({
                 success: false,
                 code: "ACCOUNT_ROLE_MISMATCH",
-                message: isEmail
-                    ? "This email is registered under a different account type. Please select that role."
-                    : "This phone number is registered under a different account type. Please select that role.",
+                message: "This phone number is registered under a different account type. Please select that role.",
             });
         }
 
@@ -474,13 +453,6 @@ const loginUser = async (req, res) => {
                 success: false,
                 code: "FIREBASE_AUTH_UNAVAILABLE",
                 message: "Phone sign-in is temporarily unavailable. Please try again later.",
-            });
-        }
-        if (error.code === "EMAIL_TOKEN_INVALID") {
-            return res.status(401).json({
-                success: false,
-                code: "EMAIL_TOKEN_INVALID",
-                message: error.message,
             });
         }
         if (error.code === "FIREBASE_ID_TOKEN_INVALID" ||

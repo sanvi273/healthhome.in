@@ -1,6 +1,5 @@
 const jwt = require("jsonwebtoken");
 const { sessionTokenOptions } = require("../utils/sessionToken");
-const { resolveLoginIdentity } = require("../services/loginIdentity");
 const User = require("../models/user");
 const AuthRateLimit = require("../models/authRateLimit");
 const Verification = require("../models/verification");
@@ -63,7 +62,6 @@ async function createRegisteredAccount(data, termsAcceptanceId) {
     role: data.role,
     phone: data.phone,
     authProvider: data.authProvider,
-    ...(data.googleUid ? { googleUid: data.googleUid } : {}),
     phoneVerified: data.phoneVerified,
     accountStatus: "ACTIVE",
     verificationStatus: professional ? "PENDING" : "NOT_REQUIRED",
@@ -121,7 +119,6 @@ const registerUser = async (req, res) => {
 
     const {
       idToken,
-      emailToken,
       name,
       role,
       label,
@@ -133,15 +130,10 @@ const registerUser = async (req, res) => {
       latitude,
       longitude,
       termsAcceptanceToken,
-      phone,
     } = req.body || {};
 
-    // Phone sign-up: Firebase verified the number with an SMS code.
-    // Email sign-up: the emailed code verified the address; the mobile
-    // number is entered once here (no SMS code) and must not belong to
-    // another account.
-    const identity = await resolveLoginIdentity({ idToken, emailToken });
-    const isEmail = identity.method === "email";
+    // Firebase verified the phone number with an SMS code.
+    const identity = await firebaseAdminAuth.verifyFirebaseIdentity(idToken);
     const normalizedRole = normalizeRole(role);
     const normalizedName = String(name || "").trim();
     const normalizedLabel = String(label || "").trim();
@@ -171,62 +163,25 @@ const registerUser = async (req, res) => {
       });
     }
 
-    let normalizedPhone;
-    let storedPhone;
-    let email;
-    if (isEmail) {
-      const digits = String(phone || "").replace(/\D/g, "");
-      const local = digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits;
-      if (!/^[6-9]\d{9}$/.test(local)) {
-        return res.status(400).json({
-          success: false,
-          code: "PHONE_REQUIRED",
-          message: "Enter a valid 10-digit mobile number.",
-        });
-      }
-      normalizedPhone = `91${local}`;
-      storedPhone = local;
-      email = identity.email;
-
-      const emailTaken = await User.findOne({ email }).select("_id").lean();
-      if (emailTaken) {
-        return res.status(409).json({
-          success: false,
-          code: "ACCOUNT_ALREADY_EXISTS",
-          message: "This email already has a HealthHome account. Please log in instead.",
-        });
-      }
-      const phoneTaken = await User.findOne({
-        phone: firebaseAdminAuth.phoneLookupQuery(normalizedPhone),
-      }).select("_id").lean();
-      if (phoneTaken) {
-        return res.status(409).json({
-          success: false,
-          code: "PHONE_IN_USE",
-          message: "This mobile number is already registered. Log in with that number, or use a different number.",
-        });
-      }
-    } else {
-      normalizedPhone = identity.normalizedPhone;
-      storedPhone = identity.storedPhone;
-      const digits = storedPhone.replace(/\D/g, "");
-      // Phone accounts have no real email; use one that can never belong to
-      // a real mailbox (older accounts used <digits>@gmail.com).
-      email = `${digits}@phone.healthhome.invalid`;
-      const exists = await User.findOne({
-        $or: [
-          { email },
-          { email: `${digits}@gmail.com` },
-          { phone: firebaseAdminAuth.phoneLookupQuery(normalizedPhone) },
-        ],
-      }).select("_id").lean();
-      if (exists) {
-        return res.status(409).json({
-          success: false,
-          code: "ACCOUNT_ALREADY_EXISTS",
-          message: "An account already uses that phone number. Please sign in instead.",
-        });
-      }
+    const normalizedPhone = identity.normalizedPhone;
+    const storedPhone = identity.storedPhone;
+    const digits = storedPhone.replace(/\D/g, "");
+    // Phone accounts have no real email; use one that can never belong to
+    // a real mailbox (older accounts used <digits>@gmail.com).
+    const email = `${digits}@phone.healthhome.invalid`;
+    const exists = await User.findOne({
+      $or: [
+        { email },
+        { email: `${digits}@gmail.com` },
+        { phone: firebaseAdminAuth.phoneLookupQuery(normalizedPhone) },
+      ],
+    }).select("_id").lean();
+    if (exists) {
+      return res.status(409).json({
+        success: false,
+        code: "ACCOUNT_ALREADY_EXISTS",
+        message: "An account already uses that phone number. Please sign in instead.",
+      });
     }
 
     await incrementPhoneRateLimit(normalizedPhone);
@@ -235,8 +190,8 @@ const registerUser = async (req, res) => {
       email,
       role: normalizedRole,
       phone: storedPhone,
-      authProvider: isEmail ? "email" : "phone",
-      phoneVerified: !isEmail,
+      authProvider: "phone",
+      phoneVerified: true,
       label: normalizedLabel,
       fullAddress: normalizedAddress,
       landmark: String(landmark || "").trim(),
@@ -285,13 +240,6 @@ const registerUser = async (req, res) => {
         message: "Phone sign-in is temporarily unavailable. Please try again later.",
       });
     }
-    if (error.code === "EMAIL_TOKEN_INVALID") {
-      return res.status(401).json({
-        success: false,
-        code: "EMAIL_TOKEN_INVALID",
-        message: error.message,
-      });
-    }
     if (error.code === "FIREBASE_ID_TOKEN_INVALID" ||
         error.code === "FIREBASE_PHONE_MISSING" ||
         String(error.code || "").startsWith("auth/")) {
@@ -321,7 +269,7 @@ const registerUser = async (req, res) => {
       return res.status(409).json({
         success: false,
         code: "ACCOUNT_ALREADY_EXISTS",
-        message: "An account already uses that phone number or email. Please sign in instead.",
+        message: "An account already uses that phone number. Please sign in instead.",
       });
     }
     console.error("REGISTRATION FAILED", error.message);

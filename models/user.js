@@ -142,20 +142,12 @@ const userSchema = new mongoose.Schema(
     // ==========================================================
     // SIGN-IN METHOD
     // ==========================================================
-    // "phone": signs in with mobile OTP (phone verified by Firebase).
-    // "google": signs in with Google (email verified by Google); the phone
-    //   number was entered once at sign-up and is not OTP-verified.
+    // Users sign in with their mobile number and an SMS code (Firebase).
+    // "google" only appears on a few older test accounts.
     authProvider: {
       type: String,
-      enum: ["phone", "email", "google", "password"],
+      enum: ["phone", "google", "password"],
       default: "phone",
-    },
-
-    // Firebase user ID of the Google account. Google logins are matched by
-    // this ID, never by email alone.
-    googleUid: {
-      type: String,
-      trim: true,
     },
 
     phoneVerified: {
@@ -327,11 +319,6 @@ userSchema.index({
   role: 1,
   verificationStatus: 1,
 });
-
-userSchema.index(
-  { googleUid: 1 },
-  { unique: true, partialFilterExpression: { googleUid: { $type: "string" } } },
-);
 
 userSchema.index({
   role: 1,
