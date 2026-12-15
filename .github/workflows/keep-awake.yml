@@ -1,0 +1,22 @@
+# Render's free plan puts the server to sleep after 15 minutes without
+# traffic, and the next user then waits 30-60 seconds for it to wake up.
+# This pings the server every 10 minutes so it stays awake, and loads the
+# public lists so they are already cached when users open the app.
+name: Keep server awake
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Ping HealthHome server
+        run: |
+          for path in / /api/doctors/all /api/labs/all /api/pharmacies/all /api/labs/tests/all; do
+            curl -s -o /dev/null -w "$path %{http_code} %{time_total}s\n" \
+              --max-time 90 "https://healthhome-in-g4xh.onrender.com$path" || true
+          done

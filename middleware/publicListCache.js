@@ -1,13 +1,15 @@
 // Short-lived cache for public list endpoints (doctors, labs, pharmacies,
 // medicines, lab tests). These answers are the same for every user and need
-// several database round trips, so caching them for a few seconds makes the
+// several database round trips, so caching them for a few minutes makes the
 // app's main screens load much faster.
 //
 // Any successful change made through the API (create/update/delete, ratings,
 // verification approval, orders) clears the cache immediately, so providers
 // always see their own edits straight away.
 
-const TTL_MS = 30 * 1000;
+// Any change through the API clears the cache at once, so a longer life
+// only affects how often unchanged lists are rebuilt.
+const TTL_MS = 5 * 60 * 1000;
 const MAX_ENTRIES = 100;
 const store = new Map();
 

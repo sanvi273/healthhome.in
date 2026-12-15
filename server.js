@@ -89,7 +89,7 @@ app.use(
 // ============================================================
 // Doctor/lab/pharmacy/medicine/test lists are the same for everyone and
 // need several database round trips. Serve repeats from memory for up to
-// 30 seconds; any successful change through the API clears the cache.
+// 5 minutes; any successful change through the API clears the cache.
 
 app.use("/api", clearOnWrite);
 app.use(
