@@ -9,6 +9,7 @@ const authMiddleware = async (req, res, next) => {
     if (!authHeader) {
       return res.status(401).json({
         success: false,
+        code: "SESSION_EXPIRED",
         message: "Authorization token is required",
       });
     }
@@ -18,6 +19,7 @@ const authMiddleware = async (req, res, next) => {
     if (!authHeader.startsWith("Bearer ")) {
       return res.status(401).json({
         success: false,
+        code: "SESSION_EXPIRED",
         message: "Invalid authorization format",
       });
     }
@@ -27,6 +29,7 @@ const authMiddleware = async (req, res, next) => {
     if (!token) {
       return res.status(401).json({
         success: false,
+        code: "SESSION_EXPIRED",
         message: "Token is missing",
       });
     }
@@ -40,7 +43,7 @@ const authMiddleware = async (req, res, next) => {
     const user = await User.findById(decoded.id).select("passwordChangedAt accountStatus").lean();
     if (!user || user.accountStatus === "SUSPENDED" ||
       (user.passwordChangedAt && decoded.iat * 1000 < user.passwordChangedAt.getTime())) {
-      return res.status(401).json({ success: false, message: "Session is no longer valid. Please sign in again." });
+      return res.status(401).json({ success: false, code: "SESSION_EXPIRED", message: "Session is no longer valid. Please sign in again." });
     }
 
     // Store authenticated user information
@@ -57,12 +60,14 @@ const authMiddleware = async (req, res, next) => {
     if (error.name === "TokenExpiredError") {
       return res.status(401).json({
         success: false,
+        code: "SESSION_EXPIRED",
         message: "Token has expired. Please login again",
       });
     }
 
     return res.status(401).json({
       success: false,
+      code: "SESSION_EXPIRED",
       message: "Invalid or unauthorized token",
     });
   }

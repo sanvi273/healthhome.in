@@ -15,6 +15,7 @@ const { loginUser } = authController;
 
 const original = {
   verifyFirebaseIdToken: firebaseAdminAuth.verifyFirebaseIdToken,
+  verifyFirebaseIdentity: firebaseAdminAuth.verifyFirebaseIdentity,
   userFindOne: User.findOne,
   userFind: User.find,
   userCreate: User.create,
@@ -86,6 +87,12 @@ function resetMocks() {
   createdUserData = null;
   verificationCreated = null;
 
+  // Controllers use verifyFirebaseIdentity; route it through the phone-token
+  // stubs used by these tests.
+  firebaseAdminAuth.verifyFirebaseIdentity = async (token) => ({
+    method: "phone",
+    ...(await firebaseAdminAuth.verifyFirebaseIdToken(token)),
+  });
   firebaseAdminAuth.verifyFirebaseIdToken = async (token) => {
     if (token === "expired-id-token") {
       const error = new Error("expired");
@@ -139,7 +146,7 @@ test("Firebase phone OTP auth controller cases", async (t) => {
       assert.ok(captured.body.token);
       assert.equal(createdUserData.phone, identity.storedPhone);
       assert.equal(Object.hasOwn(createdUserData, "password"), false);
-      assert.equal(createdUserData.email, "9876543210@gmail.com");
+      assert.equal(createdUserData.email, "9876543210@phone.healthhome.invalid");
     });
 
     await testCase("invalid Firebase token is rejected before account creation", async () => {
@@ -266,6 +273,7 @@ test("Firebase phone OTP auth controller cases", async (t) => {
     assert.equal(User.schema.path("password").isRequired, false);
   } finally {
     firebaseAdminAuth.verifyFirebaseIdToken = original.verifyFirebaseIdToken;
+    firebaseAdminAuth.verifyFirebaseIdentity = original.verifyFirebaseIdentity;
     User.findOne = original.userFindOne;
     User.find = original.userFind;
     User.create = original.userCreate;

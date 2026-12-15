@@ -6,6 +6,7 @@ const Verification = require("../models/verification");
 const VerificationCounter = require("../models/verificationCounter");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const { sessionTokenOptions } = require("../utils/sessionToken");
 
 // ============================================================
 // GENERATE HEALTHHOME VERIFICATION ID
@@ -305,9 +306,11 @@ const loginUser = async (req, res) => {
             termsAcceptanceToken,
         } = req.body || {};
 
-        // Firebase verifies the OTP on-device. The backend verifies the
-        // resulting signed ID token and uses its phone claim as the identity.
-        const identity = await firebaseAdminAuth.verifyFirebaseIdToken(idToken);
+        // Firebase verifies the OTP (phone) or the Google account on-device.
+        // The backend verifies the signed ID token: phone logins are matched
+        // by the verified phone number, Google logins by the Google account
+        // ID (never by email alone).
+        const identity = await firebaseAdminAuth.verifyFirebaseIdentity(idToken);
         const requestedRole = String(role || "").trim().toLowerCase();
         const normalizedRole = requestedRole === "lab" ? "laboratory" : requestedRole;
         if (!["patient", "doctor", "laboratory", "pharmacy", "admin"].includes(normalizedRole)) {
@@ -321,16 +324,28 @@ const loginUser = async (req, res) => {
             });
         }
 
-        const matches = await User.find({
-            role: { $ne: "admin" },
-            phone: firebaseAdminAuth.phoneLookupQuery(identity.normalizedPhone),
-        }).limit(2);
+        const isGoogle = identity.method === "google";
+        const matches = isGoogle
+            ? await User.find({
+                role: { $ne: "admin" },
+                $or: [
+                    { googleUid: identity.uid },
+                    { email: identity.email, authProvider: "google" },
+                ],
+            }).limit(2)
+            : await User.find({
+                role: { $ne: "admin" },
+                phone: firebaseAdminAuth.phoneLookupQuery(identity.normalizedPhone),
+            }).limit(2);
 
         if (!matches.length) {
             return res.status(404).json({
                 success: false,
                 code: "ACCOUNT_NOT_FOUND",
-                message: "No HealthHome account uses this verified phone number. Please sign up.",
+                method: identity.method,
+                message: isGoogle
+                    ? "No HealthHome account uses this Google account. Please sign up."
+                    : "No HealthHome account uses this verified phone number. Please sign up.",
             });
         }
         if (matches.length > 1) {
@@ -348,8 +363,15 @@ const loginUser = async (req, res) => {
             return res.status(403).json({
                 success: false,
                 code: "ACCOUNT_ROLE_MISMATCH",
-                message: "This phone number is registered under a different account type. Please select that role.",
+                message: isGoogle
+                    ? "This Google account is registered under a different account type. Please select that role."
+                    : "This phone number is registered under a different account type. Please select that role.",
             });
+        }
+
+        if (isGoogle && user.googleUid !== identity.uid) {
+            user.googleUid = identity.uid;
+            await user.save();
         }
 
         // CHECK ACCOUNT SUSPENSION
@@ -396,9 +418,8 @@ const loginUser = async (req, res) => {
                 verificationStatus: user.verificationStatus,
             },
             process.env.JWT_SECRET,
-            {
-                expiresIn: "7d",
-            }
+            // Users stay signed in until they tap Log out (admins: 12 hours).
+            sessionTokenOptions(user.role),
         );
 
         // RESPONSE MESSAGE
@@ -455,13 +476,20 @@ const loginUser = async (req, res) => {
                 message: "Phone sign-in is temporarily unavailable. Please try again later.",
             });
         }
+        if (error.code === "GOOGLE_EMAIL_NOT_VERIFIED") {
+            return res.status(401).json({
+                success: false,
+                code: "GOOGLE_EMAIL_NOT_VERIFIED",
+                message: "Please verify your Google account email, then try again.",
+            });
+        }
         if (error.code === "FIREBASE_ID_TOKEN_INVALID" ||
             error.code === "FIREBASE_PHONE_MISSING" ||
             String(error.code || "").startsWith("auth/")) {
             return res.status(401).json({
                 success: false,
                 code: "FIREBASE_ID_TOKEN_INVALID",
-                message: "Phone verification expired. Please request and verify a new OTP.",
+                message: "Your sign-in expired. Please sign in again.",
             });
         }
         console.error("LOGIN ERROR:", error.message);
@@ -474,10 +502,47 @@ const loginUser = async (req, res) => {
 };
 
 // ============================================================
+// REFRESH SESSION
+// ============================================================
+// Called by the app each time it opens. An active user gets a fresh login
+// (30 days from now), so people who use the app are never logged out; only
+// someone who has not opened it for 30 days must log in again.
+// authMiddleware has already rejected expired, invalid or suspended sessions.
+
+const refreshSession = async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id)
+            .select("_id role verificationStatus accountStatus")
+            .lean();
+        if (!user || user.accountStatus === "SUSPENDED") {
+            return res.status(401).json({
+                success: false,
+                code: "SESSION_EXPIRED",
+                message: "Session is no longer valid. Please sign in again.",
+            });
+        }
+        const token = jwt.sign(
+            {
+                id: user._id,
+                role: user.role,
+                verificationStatus: user.verificationStatus,
+            },
+            process.env.JWT_SECRET,
+            sessionTokenOptions(user.role),
+        );
+        return res.json({ success: true, token, role: user.role, verificationStatus: user.verificationStatus });
+    } catch (error) {
+        console.error("REFRESH SESSION ERROR:", error.message);
+        return res.status(500).json({ success: false, message: "Unable to refresh the session." });
+    }
+};
+
+// ============================================================
 // EXPORTS
 // ============================================================
 
 module.exports = {
     loginUser,
+    refreshSession,
     generateVerificationId,
 };

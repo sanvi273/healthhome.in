@@ -3,7 +3,7 @@ const authMiddleware = require("../middleware/authMiddleware");
 
 console.log("✅ authRoutes.js loaded");
 
-const { loginUser } = require("../controllers/authController");
+const { loginUser, refreshSession } = require("../controllers/authController");
 const { registerUser } = require("../controllers/authRegistrationController");
 const { adminLogin } = require("../controllers/adminAuthController");
 const router = express.Router();
@@ -25,5 +25,8 @@ router.post("/login", loginUser);
 
 // Admin signs in with email/phone + password (no OTP).
 router.post("/admin/login", adminLogin);
+
+// Swap a still-valid login for a fresh 30-day one (sliding session).
+router.post("/refresh", authMiddleware, refreshSession);
 
 module.exports = router;

@@ -139,6 +139,30 @@ const userSchema = new mongoose.Schema(
       trim: true,
     },
 
+    // ==========================================================
+    // SIGN-IN METHOD
+    // ==========================================================
+    // "phone": signs in with mobile OTP (phone verified by Firebase).
+    // "google": signs in with Google (email verified by Google); the phone
+    //   number was entered once at sign-up and is not OTP-verified.
+    authProvider: {
+      type: String,
+      enum: ["phone", "google", "password"],
+      default: "phone",
+    },
+
+    // Firebase user ID of the Google account. Google logins are matched by
+    // this ID, never by email alone.
+    googleUid: {
+      type: String,
+      trim: true,
+    },
+
+    phoneVerified: {
+      type: Boolean,
+      default: true,
+    },
+
 
     // ==========================================================
     // PROFILE IMAGE
@@ -303,6 +327,11 @@ userSchema.index({
   role: 1,
   verificationStatus: 1,
 });
+
+userSchema.index(
+  { googleUid: 1 },
+  { unique: true, partialFilterExpression: { googleUid: { $type: "string" } } },
+);
 
 userSchema.index({
   role: 1,

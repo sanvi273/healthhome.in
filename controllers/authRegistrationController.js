@@ -1,4 +1,5 @@
 const jwt = require("jsonwebtoken");
+const { sessionTokenOptions } = require("../utils/sessionToken");
 const User = require("../models/user");
 const AuthRateLimit = require("../models/authRateLimit");
 const Verification = require("../models/verification");
@@ -60,6 +61,9 @@ async function createRegisteredAccount(data, termsAcceptanceId) {
     email: data.email,
     role: data.role,
     phone: data.phone,
+    authProvider: data.authProvider,
+    ...(data.googleUid ? { googleUid: data.googleUid } : {}),
+    phoneVerified: data.phoneVerified,
     accountStatus: "ACTIVE",
     verificationStatus: professional ? "PENDING" : "NOT_REQUIRED",
     verificationId,
@@ -127,9 +131,15 @@ const registerUser = async (req, res) => {
       latitude,
       longitude,
       termsAcceptanceToken,
+      phone,
     } = req.body || {};
 
-    const identity = await firebaseAdminAuth.verifyFirebaseIdToken(idToken);
+    // Phone sign-up: Firebase verified the number with OTP.
+    // Google sign-up: Google verified the email; the mobile number is
+    // entered once here (not OTP-verified) and must not belong to another
+    // account.
+    const identity = await firebaseAdminAuth.verifyFirebaseIdentity(idToken);
+    const isGoogle = identity.method === "google";
     const normalizedRole = normalizeRole(role);
     const normalizedName = String(name || "").trim();
     const normalizedLabel = String(label || "").trim();
@@ -159,28 +169,75 @@ const registerUser = async (req, res) => {
       });
     }
 
-    const emailDigits = identity.storedPhone.replace(/\D/g, "");
-    const email = `${emailDigits}@gmail.com`;
-    const exists = await User.findOne({
-      $or: [
-        { email },
-        { phone: firebaseAdminAuth.phoneLookupQuery(identity.normalizedPhone) },
-      ],
-    }).select("_id").lean();
-    if (exists) {
-      return res.status(409).json({
-        success: false,
-        code: "ACCOUNT_ALREADY_EXISTS",
-        message: "An account already uses that phone number. Please sign in instead.",
-      });
+    let normalizedPhone;
+    let storedPhone;
+    let email;
+    if (isGoogle) {
+      const digits = String(phone || "").replace(/\D/g, "");
+      const local = digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits;
+      if (!/^[6-9]\d{9}$/.test(local)) {
+        return res.status(400).json({
+          success: false,
+          code: "PHONE_REQUIRED",
+          message: "Enter a valid 10-digit mobile number.",
+        });
+      }
+      normalizedPhone = `91${local}`;
+      storedPhone = local;
+      email = identity.email;
+
+      const googleTaken = await User.findOne({
+        $or: [{ googleUid: identity.uid }, { email }],
+      }).select("_id").lean();
+      if (googleTaken) {
+        return res.status(409).json({
+          success: false,
+          code: "ACCOUNT_ALREADY_EXISTS",
+          message: "This Google account already has a HealthHome account. Please log in instead.",
+        });
+      }
+      const phoneTaken = await User.findOne({
+        phone: firebaseAdminAuth.phoneLookupQuery(normalizedPhone),
+      }).select("_id").lean();
+      if (phoneTaken) {
+        return res.status(409).json({
+          success: false,
+          code: "PHONE_IN_USE",
+          message: "This mobile number is already registered. Log in with that number, or use a different number.",
+        });
+      }
+    } else {
+      normalizedPhone = identity.normalizedPhone;
+      storedPhone = identity.storedPhone;
+      const digits = storedPhone.replace(/\D/g, "");
+      // Phone accounts have no real email; use one that can never belong to
+      // a real mailbox (older accounts used <digits>@gmail.com).
+      email = `${digits}@phone.healthhome.invalid`;
+      const exists = await User.findOne({
+        $or: [
+          { email },
+          { email: `${digits}@gmail.com` },
+          { phone: firebaseAdminAuth.phoneLookupQuery(normalizedPhone) },
+        ],
+      }).select("_id").lean();
+      if (exists) {
+        return res.status(409).json({
+          success: false,
+          code: "ACCOUNT_ALREADY_EXISTS",
+          message: "An account already uses that phone number. Please sign in instead.",
+        });
+      }
     }
 
-    await incrementPhoneRateLimit(identity.normalizedPhone);
+    await incrementPhoneRateLimit(normalizedPhone);
     const registrationData = {
       name: normalizedName,
       email,
       role: normalizedRole,
-      phone: identity.storedPhone,
+      phone: storedPhone,
+      authProvider: isGoogle ? "google" : "phone",
+      googleUid: isGoogle ? identity.uid : undefined,
+      phoneVerified: !isGoogle,
       label: normalizedLabel,
       fullAddress: normalizedAddress,
       landmark: String(landmark || "").trim(),
@@ -197,7 +254,7 @@ const registerUser = async (req, res) => {
     const token = jwt.sign(
       { id: user._id, role: user.role, verificationStatus: user.verificationStatus },
       process.env.JWT_SECRET,
-      { expiresIn: "7d" },
+      sessionTokenOptions(user.role),
     );
 
     return res.status(201).json({
@@ -229,13 +286,20 @@ const registerUser = async (req, res) => {
         message: "Phone sign-in is temporarily unavailable. Please try again later.",
       });
     }
+    if (error.code === "GOOGLE_EMAIL_NOT_VERIFIED") {
+      return res.status(401).json({
+        success: false,
+        code: "GOOGLE_EMAIL_NOT_VERIFIED",
+        message: "Please verify your Google account email, then try again.",
+      });
+    }
     if (error.code === "FIREBASE_ID_TOKEN_INVALID" ||
         error.code === "FIREBASE_PHONE_MISSING" ||
         String(error.code || "").startsWith("auth/")) {
       return res.status(401).json({
         success: false,
         code: "FIREBASE_ID_TOKEN_INVALID",
-        message: "Phone verification expired. Please request and verify a new OTP.",
+        message: "Your sign-in expired. Please sign in again.",
       });
     }
     if (error.message === "AUTH_RATE_LIMIT") {
@@ -258,7 +322,7 @@ const registerUser = async (req, res) => {
       return res.status(409).json({
         success: false,
         code: "ACCOUNT_ALREADY_EXISTS",
-        message: "An account already uses that phone number. Please sign in instead.",
+        message: "An account already uses that phone number or Google account. Please sign in instead.",
       });
     }
     console.error("REGISTRATION FAILED", error.message);

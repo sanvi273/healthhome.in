@@ -239,8 +239,8 @@ test("wrong password never creates an admin account", async () => {
 
 test("phone OTP login refuses the admin role", async () => {
   const firebaseAdminAuth = require("../services/firebaseAdminAuth");
-  stub(firebaseAdminAuth, "verifyFirebaseIdToken", async () => ({
-    uid: "u1", phoneNumber: "+919876543210", normalizedPhone: "919876543210", storedPhone: "9876543210",
+  stub(firebaseAdminAuth, "verifyFirebaseIdentity", async () => ({
+    method: "phone", uid: "u1", phoneNumber: "+919876543210", normalizedPhone: "919876543210", storedPhone: "9876543210",
   }));
   stub(User, "find", () => { throw new Error("must not look up accounts for admin OTP login"); });
   const res = await call(loginUser, { idToken: "x".repeat(40), role: "admin" });
